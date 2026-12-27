@@ -1,35 +1,53 @@
-// usage: npm test
-// Configure the variables below to customize your testing environment
-
 import fs from "fs";
 import path from "path";
 import VylaSDK from "../src/sdk.js";
 import dotenv from "dotenv";
 
-const CONFIG = {
-    DEBUG: true,                 // Set to true to print outgoing requests, headers, formats, and responses
+let dfMultiSources = (process.argv[2] ? (process.argv[2] === "all" ? [] : [process.argv[2]]) : []);
 
-    MOVIE_ID: "1084242",             // Movie TMDB ID to test
-    TV_ID: "37854",               // TV TMDB ID to test, for anime I recommend using a random ID like 37854
-    TV_SEASON: "1",              // TV Season to test
-    TV_EPISODE: "1",             // TV Episode to test
-    STREAM_SOURCE: "",    // Source key to test
+let CONFIG = {
+    DEBUG: true,
 
-    TEST_SUBTITLE: false,         // Toggle subtitle testing
-    TEST_DOWNLOAD: false,         // Toggle download testing
-    TEST_MOVIE: true,            // Toggle movie testing
-    TEST_TV: true,                // Toggle TV testing
+    MOVIE_ID: "936075",
+    TV_ID: "37854",
+    TV_SEASON: "1",
+    TV_EPISODE: "1",
+    STREAM_SOURCE: process.argv[2] || "",
 
-    EXTRA_SDK_PARAMS: {           // Additional parameters for the SDK constructor
-        // penguManifest: ""
+    TEST_SUBTITLE: false,
+    TEST_DOWNLOAD: false,
+    TEST_MOVIE: true,
+    TEST_TV: true,
+
+    TEST_MULTI: {
+        enabled: false || (process.argv[3] || "").includes("multi"),
+        sources: [
+            ...dfMultiSources
+        ],
+        tv: [{
+            id: "37854",
+            season: "1",
+            episode: "1"
+        }, {
+            id: "79744",
+            season: "1",
+            episode: "1"
+        }],
+        movies: ["687163", "936075", "1204680"],
+    },
+
+    EXTRA_SDK_PARAMS: {
+        fromPenguUK: false,
+        penguManifest: "",
+        flareSolverrUrl: "http://192.168.1.152:8191/v1",
     }
 };
+
 dotenv.config({
     debug: CONFIG.DEBUG
 });
 
-// debug
-if (CONFIG.DEBUG) {
+if (CONFIG.DEBUG && !process.argv.includes("all")) {
     const originalFetch = globalThis.fetch;
 
     const debugFile = path.resolve("test/debug-output.json");
@@ -112,8 +130,48 @@ if (CONFIG.DEBUG) {
 
 const sdk = new VylaSDK({
     tmdbApiKey: process.env.TMDB_API_KEY,
+    febboxUiToken: process.env.FEDDB || null,
     ...CONFIG.EXTRA_SDK_PARAMS
 });
+
+if (process.argv.includes("all")) {
+    const sources = sdk.getSources(true);
+    console.log(`Testing ${sources.length} sources in parallel...\n`);
+
+    const results = {};
+    const failed = [];
+
+    await Promise.all(
+        sources.map(async (cfg) => {
+            try {
+                const res = await sdk.probeSource(cfg.key);
+                results[cfg.key] = res;
+                if (res?.ok) {
+                    console.log(`[PASS] ${cfg.key} (${res.ms}ms)`);
+                } else {
+                    failed.push(cfg.key);
+                    console.log(`[FAIL] ${cfg.key} (${res?.ms ?? 0}ms)`);
+                }
+            } catch (err) {
+                results[cfg.key] = { ok: false, ms: null, error: err.message };
+                failed.push(cfg.key);
+                console.log(`[FAIL] ${cfg.key} (${err.message})`);
+            }
+        })
+    );
+
+    console.log(`\nFinished testing. Total: ${sources.length}, Passed: ${sources.length - failed.length}, Failed: ${failed.length}`);
+    console.log("Sources that returned nothing:", failed);
+
+    const debugFile = path.resolve("test/debug-output.json");
+    fs.mkdirSync(path.dirname(debugFile), { recursive: true });
+    fs.writeFileSync(debugFile, JSON.stringify({
+        sourcesThatReturnedNothing: failed,
+        results
+    }, null, 2));
+
+    process.exit(0);
+}
 
 console.log("Starting...");
 
@@ -189,4 +247,93 @@ if (CONFIG.TEST_TV) {
     }
 } else {
     console.log("\nSkipped Stream Test");
+}
+
+if (CONFIG.TEST_MULTI.enabled) {
+    console.log("\nStarting Multi Test...");
+    console.log(`Sources: ${CONFIG.TEST_MULTI.sources.length > 0 ? CONFIG.TEST_MULTI.sources.join(", ") : "All"}`);
+    console.log(`Movies: ${CONFIG.TEST_MULTI.movies.length > 0 ? CONFIG.TEST_MULTI.movies.join(", ") : "None"}`);
+    console.log(`TV Shows: ${CONFIG.TEST_MULTI.tv.length > 0 ? CONFIG.TEST_MULTI.tv.map(tv => `${tv.id} (S${tv.season}E${tv.episode})`).join(", ") : "None"}`);
+
+    const hasStream = (res) => {
+        if (!res) return false;
+        if (Array.isArray(res.allUrls)) return res.allUrls.length > 0;
+        if (res.url) return true;
+        return false;
+    };
+
+    const sourceKeys = CONFIG.TEST_MULTI.sources.length > 0
+        ? CONFIG.TEST_MULTI.sources
+        : sdk.getSources(true).map(s => s.key);
+
+    const targets = [
+        ...CONFIG.TEST_MULTI.movies.map(id => ({
+            type: "movie",
+            label: `movie ${id}`,
+            run: (key) => sdk.getStream(key, id)
+        })),
+        ...CONFIG.TEST_MULTI.tv.map(tv => ({
+            type: "tv",
+            label: `tv ${tv.id} (S${tv.season}E${tv.episode})`,
+            run: (key) => sdk.getStream(key, tv.id, tv.season, tv.episode)
+        }))
+    ];
+
+    const results = {};
+    const failed = [];
+
+    await Promise.all(
+        sourceKeys.map(async (sourceKey) => {
+            const start = Date.now();
+            const attempts = [];
+            let worked = false;
+
+            for (const target of targets) {
+                const t0 = Date.now();
+                try {
+                    const res = await target.run(sourceKey);
+                    const ok = hasStream(res);
+                    attempts.push({ target: target.label, ok, ms: Date.now() - t0 });
+
+                    if (ok) {
+                        worked = true;
+                        results[sourceKey] = {
+                            ok: true,
+                            works: true,
+                            workedWith: target.label,
+                            ms: Date.now() - start,
+                            attempts
+                        };
+                        console.log(`[PASS] ${sourceKey} via ${target.label} (${Date.now() - start}ms)`);
+                        break;
+                    }
+                } catch (err) {
+                    attempts.push({ target: target.label, ok: false, ms: Date.now() - t0, error: err.message });
+                }
+            }
+
+            if (!worked) {
+                failed.push(sourceKey);
+                results[sourceKey] = {
+                    ok: false,
+                    works: false,
+                    ms: Date.now() - start,
+                    attempts
+                };
+                console.log(`[FAIL] ${sourceKey} (tried ${attempts.length} target${attempts.length === 1 ? "" : "s"})`);
+            }
+        })
+    );
+
+    console.log(`\nFinished multi test. Total: ${sourceKeys.length}, Passed: ${sourceKeys.length - failed.length}, Failed: ${failed.length}`);
+    console.log("Sources that returned nothing:", failed);
+
+    const debugFile = path.resolve("test/debug-output.json");
+    fs.mkdirSync(path.dirname(debugFile), { recursive: true });
+    fs.writeFileSync(debugFile, JSON.stringify({
+        sourcesThatReturnedNothing: failed,
+        results
+    }, null, 2));
+
+    process.exit(0);
 }

@@ -16,25 +16,28 @@ export interface SourceConfig {
         };
     }[];
     skipVerify?: boolean;
-    verifyHeaders?: boolean;
+    verifyHeaders?: Record<string, string>;
     disabled?: boolean;
     sourcesTimeout?: number;
+    requiresFlare?: boolean;
 }
+
 export interface ProbeResult {
+    movie?: boolean;
+    tv?: boolean;
     ok: boolean;
     ms: number | null;
 }
+
 export interface StreamResult {
     url: string;
     headers: {
-        "User-Agent": string;
-        Referer: string;
-        Origin: string;
         [key: string]: string;
     };
-    server: string;
-    quality: string;
-    type: "mp4" | "hls";
+    server?: string;
+    quality?: string;
+    type?: string;
+    audio?: string;
     skipVerify?: boolean;
     skipProxy?: boolean;
 }
@@ -46,6 +49,7 @@ export interface DownloadResult {
     type: "mkv";
     active: boolean;
 }
+
 export interface SubtitleResult {
     label: string;
     file: string;
@@ -55,66 +59,47 @@ export interface SubtitleResult {
 
 export type ProbeAllResult = Record<string, ProbeResult>;
 
-export interface VylaSDKOptions {
-    tmdbApiKey?: string;
+export interface StreamOptions {
+    audio?: "sub" | "dub";
+    timeoutMs?: number;
+    media?: { title?: string; year?: number | null; imdbId?: string | null; originalLanguage?: string | null };
 }
 
-// Descriptions written with Claude.
+export interface VylaSDKOptions {
+    nhdApiKey?: string;
+    tmdbApiKey?: string;
+    febboxUiToken?: string;
+    penguManifest?: string;
+}
+
 export default class VylaSDK {
     tmdbApiKey?: string;
+    febboxUiToken?: string;
+    penguManifest?: string;
 
     constructor(options?: VylaSDKOptions);
 
-    /**
-     * Get the list of configured sources.
-     * @param excludeDisabled If true, filters out disabled sources.
-     */
     getSources(excludeDisabled?: boolean): SourceConfig[];
 
-    /**
-     * Probe all active (non-disabled) sources for availability.
-     */
     probeAllSources(): Promise<ProbeAllResult>;
 
-    /**
-     * Probe a single source by key.
-     */
-    probeSource(key: string): Promise<ProbeResult>;
+    probeSource(key: string, id?: number | string, s?: number | null, e?: number | null): Promise<ProbeResult>;
 
-    /**
-     * Get a playable stream for a given source/media id.
-     * @param key Source key
-     * @param id Media id (e.g. TMDB id)
-     * @param s Season number (for TV), or null for movies
-     * @param e Episode number (for TV), or null for movies
-     * @param clientIP Optional client IP for source-specific logic
-     */
     getStream(
         key: string,
         id: string | number,
         s?: number | null,
         e?: number | null,
-        clientIP?: string | null
-    ): Promise<StreamResult | { allUrls: StreamResult[] }>;
+        clientIP?: string | null,
+        options?: StreamOptions
+    ): Promise<(StreamResult & { allUrls: StreamResult[] }) | null>;
 
-    /**
-     * Get subtitles for a movie or TV episode.
-     * @param id Media id
-     * @param s Season number (for TV), or null for movies
-     * @param e Episode number (for TV), or null for movies
-     */
     getSubtitles(
         id: string | number,
         s?: number | null,
         e?: number | null
     ): Promise<SubtitleResult[]>;
 
-    /**
-     * Get download links for a movie or TV episode.
-     * @param id Media id
-     * @param s Season number (for TV), or null for movies
-     * @param e Episode number (for TV), or null for movies
-     */
     getDownloads(
         id: string | number,
         s?: number | null,

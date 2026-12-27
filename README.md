@@ -1,31 +1,133 @@
-# vyla/sdk
-VylaSDK is a javascript base version of [Vyla](https://vyla.mintlify.app/)'s stream & scrape api, allowing developers to access content providers directly without using a REST api. This gives you the power & updates of Vyla without the headaches of api keys & server reliability.
+# @vyla-entertainment/sdk
 
-## Installing
-To start, install VylaSDK through npm or pnpm:
+[![npm version](https://img.shields.io/npm/v/@vyla-entertainment/sdk.svg)](https://www.npmjs.com/package/@vyla-entertainment/sdk)
+[![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC_BY--NC_4.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
+[![Node.js Version](https://img.shields.io/badge/Node.js-20+-brightgreen.svg)](https://nodejs.org)
+[![Documentation](https://img.shields.io/badge/Docs-vyla.cc%2Fsdk-blue)](https://vyla.cc/sdk)
+[![GitLab Org](https://img.shields.io/badge/GitLab-vyla--entertainment-orange?logo=gitlab)](https://gitlab.com/vyla-entertainment)
+
+The **Vyla SDK** (`@vyla-entertainment/sdk`) is a modular Node.js/TypeScript resolver package that aggregates 60+ upstream streaming providers, subtitle extractors, embed configurations, and media download handlers. It powers Vyla's desktop sidecar, mobile clients, and the self-hosted Stream API gateway.
+
+---
+
+See [provider repairs and checks](PROVIDER-CHECKS.md) for the changes in this copy. Run `npm run test:offline` for local regression tests.
+
+## Standalone configuration
+
+Set `TMDB_API_KEY` or pass `tmdbApiKey` to the SDK. Load your environment before importing the SDK. For local testing you can use the variable names in `.env.example` and run Node with `--env-file=.env`. Keep real values in a private environment.
+
+MovieBlast, CinemaOS and VidPrime skip requests when their keys are missing. MovieNerds uses its app key when configured. The two KidekhboHD variables supply optional fallback values. This setup applies to the standalone SDK. Streams uses its own bundled SDK.
+
+## Installation
+
+Install via npm, pnpm, or yarn:
+
 ```bash
 # npm
 npm install @vyla-entertainment/sdk
 
 # pnpm
-pnpm install @vyla-entertainment/sdk
+pnpm add @vyla-entertainment/sdk
+
+# yarn
+yarn add @vyla-entertainment/sdk
 ```
 
-View our full documentation at https://docs.vyla.cc/sdk
+**Requirements:** Node.js 20.0.0 or higher (ES Modules).
 
-# [DMCA](https://docs.vyla.cc/misc/dmca)
+---
 
-If your source is listed here, I sincerely apologize. I understand that its inclusion may be costing you a lot of money, and that was never my intention. Please contact me as soon as possible, and I'll remove it ASAP.
+## Quickstart
 
-This is a small hobby project that I built for learning and personal interest, not for profit. I genuinely want to respect the wishes of source owners and will address any removal requests as quickly as I can.
+```javascript
+import 'dotenv/config';
+import VylaSDK from '@vyla-entertainment/sdk';
 
-This project is developed and maintained by [Vyla Entertainment](https://github.com/vyla-entertainment) (@vyla-entertainment).
+const sdk = new VylaSDK({
+  tmdbApiKey: process.env.TMDB_API_KEY
+});
 
-Original work and core authorship:
+try {
+  const movieStream = await sdk.getStream('vidlink', 155);
+  console.log('Stream Candidate URL:', movieStream.url);
+  console.log('All candidate streams:', movieStream.allUrls);
+  console.log('Required request headers:', movieStream.headers);
+} catch (err) {
+  console.error('Movie stream resolution failed:', err.message);
+}
 
-[@alwaysmesmerizingyou](https://gitlab.com/alwaysmesmerizingyou)
+try {
+  const tvStream = await sdk.getStream('braflix', 1396, 1, 1);
+  console.log('TV Episode stream URL:', tvStream.url);
+} catch (err) {
+  console.error('TV stream resolution failed:', err.message);
+}
 
-[@GavinGoGaming](https://github.com/GavinGoGaming)
+const subtitles = await sdk.getSubtitles(155);
+console.log(`Found ${subtitles.length} subtitle tracks:`, subtitles.map(s => s.language));
+```
 
-Full credits and acknowledgements:
-https://docs.vyla.cc/misc/credit
+---
+
+## Core Capabilities
+
+| Method / Export | Description |
+|---|---|
+| `sdk.getStream(source, tmdbId, season?, episode?, clientIP?, options?)` | Resolves primary playback URL, fallback URLs, and headers for movies or TV episodes. |
+| `sdk.getSources(onlyActive?)` | Returns the list of registered provider configs, including `.dedicated` flags. |
+| `sdk.probeSource(source, tmdbId, season?, episode?)` | Checks whether a provider returns a candidate URL and reports elapsed time. |
+| `sdk.getSubtitles(tmdbId, season?, episode?)` | Extracts multi-language `.vtt` and `.srt` subtitle tracks. |
+| `sdk.getDownloadSources(onlyActive?)` | Returns the list of registered download-capable provider configs. |
+| `sdk.getDownload(source, tmdbId, season?, episode?, clientIP?)` | Retrieves direct media downloads from a single download source. |
+| `sdk.getDownloads(tmdbId, season?, episode?, options?)` | Retrieves direct media download links across configured download sources. |
+| `sdk.getEmbeds(options?)` | Returns embed player configs, optionally filtered by `{ ads: true \| false }`. |
+| `sdk.getEmbedUrl(key, tmdbId, season?, episode?)` | Builds a resolved embed player URL for a given embed key. |
+| `sdk.getEmbedUrls(tmdbId, season?, episode?, options?)` | Builds resolved embed player URLs for all matching embeds. |
+| `DEDICATED_SOURCES` | Exported array of single-host streaming providers. |
+| `AGGREGATOR_SOURCES` | Exported array of multi-host crawler aggregators. |
+| `DOWNLOADS` / `DOWNLOAD_MAP` | Exported download provider configs backed by `SOURCES`. |
+| `EMBEDS` / `EMBED_MAP` | Embed player URL templates pre-tagged with advertising indicators (`ads: false`). |
+
+---
+
+## Contributing a New Provider Scraper
+
+We welcome community contributions for new streaming providers! To author a scraper:
+
+1. Clone the repository: `git clone https://gitlab.com/vyla-entertainment/sdk.git`
+2. Create a new provider module in `src/sources/mysource.js` implementing:
+   ```javascript
+   export default async function mysource(tmdbId, season, episode) {
+     return {
+       url: 'https://...',
+       allUrls: ['https://...'],
+       headers: { Referer: 'https://...' },
+       subtitles: []
+     };
+   }
+   ```
+3. Register the provider in `src/config.js`.
+4. Run tests: `npm test`
+5. Open a Merge Request on [GitLab](https://gitlab.com/vyla-entertainment/sdk).
+
+Full contributor guide: [https://vyla.cc/sdk/vyla-sdk/contributing](https://vyla.cc/sdk/vyla-sdk/contributing)
+
+---
+
+## Authors &amp; Credits
+
+- **Vyla Entertainment**: [@alwaysmesmerizingyou](https://gitlab.com/alwaysmesmerizingyou)
+- **Core Contributor**: [@GavinGoGaming](https://github.com/GavinGoGaming)
+- **Full Credits &amp; Acknowledgments**: [https://vyla.cc/misc/project/credit](https://vyla.cc/misc/project/credit)
+
+---
+
+## DMCA &amp; Source Removal Requests
+
+If you are a content owner or provider operator and wish to have a source removed, please refer to our [DMCA Removal Policy](https://vyla.cc/misc/project/DMCA). Vyla is a non-profit hobby and educational project, and we promptly honor all takedown and source removal requests.
+
+---
+
+## License
+
+Licensed under the **Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)** license.
